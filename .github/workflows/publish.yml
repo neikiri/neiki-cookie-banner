@@ -1,9 +1,17 @@
 name: Publish to npm and GitHub Packages
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (e.g. v2.0.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run (nothing is published)'
+        required: true
+        default: true
+        type: boolean
 
 jobs:
   publish:
@@ -14,6 +22,18 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Verify version matches tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$VERSION" != "${TAG#v}" ]; then
+            echo "ERROR: package.json version $VERSION does not match tag $TAG"
+            exit 1
+          fi
 
       # Publish to npm
       - uses: actions/setup-node@v4
@@ -22,9 +42,16 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish to npm
-        run: npm publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npm whoami
+            npm publish --dry-run
+          else
+            npm publish
+          fi
 
       # Publish to GitHub Packages
       - uses: actions/setup-node@v4
@@ -33,6 +60,9 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
 
       - name: Publish to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           node -e "
             const fs = require('fs');
@@ -41,6 +71,8 @@ jobs:
             pkg.publishConfig = { registry: 'https://npm.pkg.github.com' };
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
           "
-          npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run
+          else
+            npm publish
+          fi

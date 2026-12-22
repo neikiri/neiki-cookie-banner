@@ -1,21 +1,17 @@
 name: Sync repositories
 
 on:
-  push:
-    branches:
-      - "**"
-
-  release:
-    types:
-      - published
-      - edited
-      - deleted
-
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (nothing is changed on GitLab or Forgejo)'
+        required: true
+        default: true
+        type: boolean
 
 concurrency:
   group: sync-${{ github.repository }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sync:
@@ -26,6 +22,7 @@ jobs:
       GITHUB_REPOSITORY: ${{ github.repository }}
       GITHUB_API_URL: ${{ github.api_url }}
       GITHUB_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ inputs.dry_run }}
 
     steps:
 
@@ -47,6 +44,22 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: |
           set -euo pipefail
+
+          # In a dry run, reads still happen but every write is only reported
+          DRY_FLAG=""
+          if [ "$DRY_RUN" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+
+          run() {
+            local what="$1"
+            shift
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[dry-run] would ${what}"
+            else
+              "$@"
+            fi
+          }
 
           GITLAB_URL="https://gitlab.com"
           GITLAB_API="${GITLAB_URL}/api/v4"
@@ -83,7 +96,7 @@ jobs:
 
             echo "Syncing GitLab branch: $branch"
 
-            git push \
+            git push $DRY_FLAG \
               gitlab \
               "$ref:refs/heads/$branch" \
               --force
@@ -97,7 +110,7 @@ jobs:
           echo ""
           echo "=== Syncing GitLab tags ==="
 
-          git push \
+          git push $DRY_FLAG \
             gitlab \
             'refs/tags/*:refs/tags/*' \
             --force
@@ -120,7 +133,7 @@ jobs:
 
               echo "Deleting GitLab branch: $branch"
 
-              git push \
+              git push $DRY_FLAG \
                 gitlab \
                 --delete "$branch"
 
@@ -251,7 +264,8 @@ jobs:
                 }' \
                 > /tmp/gitlab-release-payload.json
 
-              curl -fsS \
+              run "POST GitLab project/releases" \
+                curl -fsS \
                 --request POST \
                 --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                 --header "Content-Type: application/json" \
@@ -273,7 +287,8 @@ jobs:
                 }' \
                 > /tmp/gitlab-release-payload.json
 
-              curl -fsS \
+              run "PUT GitLab project/releases/${ENCODED_TAG}" \
+                curl -fsS \
                 --request PUT \
                 --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                 --header "Content-Type: application/json" \
@@ -388,7 +403,8 @@ jobs:
 
                 echo "Removing obsolete package..."
 
-                curl -fsS \
+                run "DELETE GitLab project/packages/${PACKAGE_ID}" \
+                  curl -fsS \
                   --request DELETE \
                   --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                   "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/packages/${PACKAGE_ID}"
@@ -528,7 +544,8 @@ jobs:
 
                   echo "Deleting old package..."
 
-                  curl -fsS \
+                  run "DELETE GitLab project/packages/${PACKAGE_ID}" \
+                    curl -fsS \
                     --request DELETE \
                     --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                     "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/packages/${PACKAGE_ID}"
@@ -603,7 +620,8 @@ jobs:
 
                   echo "Uploading..."
 
-                  curl -fL \
+                  run "PUT ${PACKAGE_BASE_URL}/${ENCODED_ASSET_NAME}" \
+                    curl -fL \
                     --request PUT \
                     --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                     --upload-file "$ASSET_PATH" \
@@ -624,10 +642,18 @@ jobs:
             echo ""
             echo "=== Synchronizing GitLab release links ==="
 
-            curl -fsS \
-              --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-              "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/releases/${ENCODED_TAG}/assets/links" \
-              > /tmp/gitlab-release-links.json
+            if [ "$DRY_RUN" = "true" ] && [ "$HTTP_STATUS" = "404" ]; then
+
+              echo "[]" > /tmp/gitlab-release-links.json
+
+            else
+
+              curl -fsS \
+                --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+                "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/releases/${ENCODED_TAG}/assets/links" \
+                > /tmp/gitlab-release-links.json
+
+            fi
 
             while read -r asset; do
 
@@ -673,7 +699,8 @@ jobs:
 
                 echo "Updating link: ${ASSET_NAME}"
 
-                curl -fsS \
+                run "PUT GitLab project/releases/${ENCODED_TAG}/assets/links/${EXISTING_LINK_ID}" \
+                  curl -fsS \
                   --request PUT \
                   --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                   --header "Content-Type: application/json" \
@@ -684,7 +711,8 @@ jobs:
 
                 echo "Creating link: ${ASSET_NAME}"
 
-                curl -fsS \
+                run "POST GitLab project/releases/${ENCODED_TAG}/assets/links" \
+                  curl -fsS \
                   --request POST \
                   --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                   --header "Content-Type: application/json" \
@@ -715,7 +743,8 @@ jobs:
 
                 echo "Deleting obsolete release link: ${GITLAB_ASSET_NAME}"
 
-                curl -fsS \
+                run "DELETE GitLab project/releases/${ENCODED_TAG}/assets/links/${GITLAB_ASSET_ID}" \
+                  curl -fsS \
                   --request DELETE \
                   --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                   "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/releases/${ENCODED_TAG}/assets/links/${GITLAB_ASSET_ID}"
@@ -791,7 +820,8 @@ jobs:
               # Delete GitLab release
               # ------------------------------------------------
 
-              curl -fsS \
+              run "DELETE GitLab project/releases/${ENCODED_TAG}" \
+                curl -fsS \
                 --request DELETE \
                 --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                 "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/releases/${ENCODED_TAG}"
@@ -831,7 +861,8 @@ jobs:
 
                 echo "Deleting package release-assets/${SAFE_PACKAGE_VERSION}"
 
-                curl -fsS \
+                run "DELETE GitLab project/packages/${PACKAGE_ID}" \
+                  curl -fsS \
                   --request DELETE \
                   --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                   "${GITLAB_API}/projects/${GITLAB_PROJECT_ID}/packages/${PACKAGE_ID}"
@@ -861,6 +892,22 @@ jobs:
           GITHUB_REPO_DESCRIPTION: ${{ github.event.repository.description }}
         run: |
           set -euo pipefail
+
+          # In a dry run, reads still happen but every write is only reported
+          DRY_FLAG=""
+          if [ "$DRY_RUN" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+
+          run() {
+            local what="$1"
+            shift
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[dry-run] would ${what}"
+            else
+              "$@"
+            fi
+          }
 
           FORGEJO_URL="https://git.neikiri.dev"
           FORGEJO_API="${FORGEJO_URL}/api/v1"
@@ -903,6 +950,11 @@ jobs:
             echo ""
             echo "Forgejo repository does not exist."
             echo "Creating neikiri/${REPO}..."
+
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[dry-run] would create the repository and push all branches and tags"
+              exit 0
+            fi
 
             PRIVATE_VALUE="${GITHUB_REPO_PRIVATE:-false}"
 
@@ -991,7 +1043,7 @@ jobs:
 
             echo "Syncing Forgejo branch: $branch"
 
-            git push \
+            git push $DRY_FLAG \
               forgejo \
               "$ref:refs/heads/$branch" \
               --force
@@ -1005,7 +1057,7 @@ jobs:
           echo ""
           echo "=== Syncing Forgejo tags ==="
 
-          git push \
+          git push $DRY_FLAG \
             forgejo \
             'refs/tags/*:refs/tags/*' \
             --force
@@ -1028,7 +1080,7 @@ jobs:
 
               echo "Deleting Forgejo branch: $branch"
 
-              git push \
+              git push $DRY_FLAG \
                 forgejo \
                 --delete "$branch"
 
