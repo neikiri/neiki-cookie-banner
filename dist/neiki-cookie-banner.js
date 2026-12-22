@@ -1,7 +1,7 @@
 /* ============================================================
    neiki-cookie-banner.js
    Production-ready GDPR / ePrivacy cookie consent banner
-   Version: 2.0.0
+   Version: 2.0.1
    No dependencies — vanilla ES2017+
    ============================================================ */
 (function () {
@@ -425,9 +425,14 @@
 
   Banner.prototype._initToggleStates = function () {
     const cats = this.config.categories;
+    /* A choice saved for the current consent version wins over the configured default */
+    const saved = this._loadConsent();
+    const stored = (saved && saved.version === this.config.consentVersion && saved.categories) || {};
     for (const key in cats) {
       if (cats[key].locked) {
         this.toggleStates[key] = true;
+      } else if (typeof stored[key] === 'boolean') {
+        this.toggleStates[key] = stored[key];
       } else {
         this.toggleStates[key] = cats[key].enabled === true;
       }

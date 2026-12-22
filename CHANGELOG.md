@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1] — 2026-12-22
+
+### Fixed
+- Reopened preferences now show the choice saved for the current `consentVersion`
+  instead of the configured `enabled` defaults. Previously, saving without any
+  edit could overwrite a stored choice, including turning a refusal into consent.
+
+---
+
 ## [2.0.0] — 2026-05-13
 
 Major release focused on **full GDPR / ePrivacy compliance** for EU (CZ/EU) websites.
@@ -220,5 +229,6 @@ cookie consent banner written in vanilla JavaScript with zero dependencies.
 - `LICENSE` — MIT.
 - `CONTRIBUTING.md` and `CODE_OF_CONDUCT.md`.
 
+[2.0.1]: https://github.com/neiki/neiki-cookie-banner/releases/tag/v2.0.1
 [2.0.0]: https://github.com/neiki/neiki-cookie-banner/releases/tag/v2.0.0
 [1.0.0]: https://github.com/neiki/neiki-cookie-banner/releases/tag/v1.0.0
